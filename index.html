@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Солнце и окна — без ключей</title>
-  <meta name="description" content="Версия без API ключей: OpenStreetMap + Leaflet. Направления восхода/заката и положение солнца по времени." />
+  <title>Солнце и окна</title>
+  <meta name="description" content="Карта: направления восхода/заката и положение солнца по времени." />
 
   <!--
     Деплой на GitHub Pages:
@@ -152,6 +152,10 @@
       font-size: 12px;
       font-weight: 500;
     }
+
+    /* фиксируем ширину бейджей, чтобы не дергался layout */
+    .badgeTime{ min-width: 56px; justify-content: center; font-variant-numeric: tabular-nums; }
+    .badgeDay{ min-width: 34px; justify-content: center; font-variant-numeric: tabular-nums; }
 
     main{
       flex: 1;
@@ -347,7 +351,7 @@
     <div class="bar">
       <div class="brand">
         <div class="title">Солнце и окна</div>
-        <div class="subtitle">Версия без ключей: OpenStreetMap. Перемещайте карту — лучи показывают восход, закат и солнце по времени</div>
+        <div class="subtitle">Выберите дату или месяц, перемещайте карту — лучи покажут восход, закат и положение солнца по времени</div>
       </div>
 
       <div class="controls">
@@ -387,7 +391,7 @@
         <div class="field" id="dayField" style="display:none;">
           <label for="dayRange">День</label>
           <input id="dayRange" type="range" min="1" max="31" step="1" />
-          <span id="dayValue" class="badge" aria-live="polite">15</span>
+          <span id="dayValue" class="badge badgeDay" aria-live="polite">15</span>
         </div>
 
         <div class="seg" role="group" aria-label="Быстрый выбор сезона">
@@ -399,7 +403,7 @@
         <div class="field" id="timeField">
           <label for="timeRange">Время</label>
           <input id="timeRange" type="range" min="0" max="1439" step="5" />
-          <span id="timeValue" class="badge" aria-live="polite">12:00</span>
+          <span id="timeValue" class="badge badgeTime" aria-live="polite">12:00</span>
         </div>
 
         <button class="btn" id="btnNow" type="button">Сегодня</button>
@@ -412,7 +416,7 @@
       <div id="map"></div>
 
       <div class="mapSearch">
-        <input id="searchInput" type="search" placeholder="Поиск адреса или места (без ключа)" />
+        <input id="searchInput" type="search" placeholder="Поиск адреса или места" />
         <button class="btn" id="btnSearch" type="button">Найти</button>
       </div>
 
@@ -763,9 +767,12 @@
     const zoom = saved?.zoom ?? DEFAULT_ZOOM;
 
     map = L.map('map', {
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: true
     }).setView(center, zoom);
+
+    // Переносим контрол зума вниз вправо, чтобы не перекрывать поиск на мобильных
+    L.control.zoom({ position: 'bottomright' }).addTo(map);
 
     // OpenStreetMap tiles (no key)
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -1083,7 +1090,8 @@
 
     // Подсказка про OSM
     setTimeout(() => {
-      showToast('Подсказка', 'Карта работает без ключей: OpenStreetMap + Nominatim (поиск).');
+      // Подсказку убрали, чтобы не путать пользователя
+    // showToast('Подсказка', 'Перемещайте карту или используйте поиск.');
     }, 600);
   };
 
