@@ -1,0 +1,1094 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Солнце и окна — без ключей</title>
+  <meta name="description" content="Версия без API ключей: OpenStreetMap + Leaflet. Направления восхода/заката и положение солнца по времени." />
+
+  <!--
+    Деплой на GitHub Pages:
+    1) Сохраните этот файл как index.html (или index_nokey.html) в репозитории.
+    2) Settings → Pages → Deploy from a branch → / (root).
+
+    Важно:
+    - Используются тайлы OpenStreetMap (требуется атрибуция, она включена).
+    - Поиск адресов идёт через Nominatim (без ключа). Пожалуйста, не делайте агрессивных запросов.
+  -->
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <!-- Leaflet (no API key) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+  <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+  <!-- SunCalc (astronomy calculations) -->
+  <script defer src="https://unpkg.com/suncalc@1.9.0/suncalc.js"></script>
+
+  <style>
+    :root{
+      --bg: #f7f8fa;
+      --surface: #ffffff;
+      --surface-2: #fbfcfe;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e5e7eb;
+      --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      --accent: #2563eb;
+      --sunrise: #f59e0b;
+      --sunset: #ef4444;
+      --sun: #0ea5e9;
+      --ring: 0 0 0 4px rgba(37, 99, 235, .15);
+      --radius: 16px;
+    }
+
+    *{box-sizing:border-box;}
+    html,body{height:100%;}
+    body{
+      margin:0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    .app{ min-height:100%; display:flex; flex-direction:column; }
+
+    header{
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(247,248,250,.88);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .bar{
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 12px 14px;
+      display:flex;
+      gap: 12px;
+      align-items:center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+    }
+
+    .brand{ display:flex; flex-direction:column; gap:2px; min-width: 210px; }
+    .brand .title{ font-weight: 650; letter-spacing: -0.01em; font-size: 14px; line-height: 1.1; }
+    .brand .subtitle{ font-size: 12px; color: var(--muted); line-height: 1.2; }
+
+    .controls{ display:flex; gap: 10px; align-items:center; flex-wrap: wrap; justify-content:flex-end; }
+
+    .seg{
+      display:flex;
+      border-radius: 999px;
+      overflow:hidden;
+      border: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .seg button{
+      appearance:none;
+      border: 0;
+      background: transparent;
+      padding: 9px 12px;
+      font-size: 13px;
+      color: var(--muted);
+      cursor:pointer;
+      white-space:nowrap;
+    }
+    .seg button[aria-pressed="true"]{
+      background: linear-gradient(180deg, #f3f6ff, #ffffff);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.14);
+    }
+    .seg button:focus-visible{outline:none; box-shadow: var(--ring);}
+
+    .field{
+      display:flex;
+      gap: 8px;
+      align-items:center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 8px 10px;
+    }
+    .field label{ font-size: 12px; color: var(--muted); white-space:nowrap; }
+    .field input, .field select{
+      border: 0;
+      outline: none;
+      background: transparent;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .field input[type="date"]{ min-width: 140px; }
+    .field select{ min-width: 120px; }
+    .field input[type="number"]{ width: 86px; }
+    .field input[type="range"]{ min-width: 140px; }
+
+    .btn{
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 999px;
+      padding: 10px 12px;
+      font-size: 13px;
+      color: var(--text);
+      cursor:pointer;
+      box-shadow: 0 1px 0 rgba(15, 23, 42, 0.03);
+    }
+    .btn:hover{background: var(--surface-2);}
+    .btn:focus-visible{outline:none; box-shadow: var(--ring);}
+
+    .badge{
+      display:inline-flex;
+      align-items:center;
+      gap: 6px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: rgba(37,99,235,.08);
+      color: #1d4ed8;
+      border: 1px solid rgba(37,99,235,.16);
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    main{
+      flex: 1;
+      display:flex;
+      gap: 12px;
+      padding: 12px;
+      max-width: 1200px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    #mapWrap{
+      position: relative;
+      flex: 1;
+      min-height: 540px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow:hidden;
+      box-shadow: var(--shadow);
+    }
+
+    #map{ position:absolute; inset: 0; }
+
+    .crosshair{
+      position:absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: 20px;
+      height: 20px;
+      pointer-events:none;
+      z-index: 500; /* above Leaflet tiles */
+    }
+    .crosshair:before, .crosshair:after{
+      content:"";
+      position:absolute;
+      left:50%;
+      top:50%;
+      transform: translate(-50%,-50%);
+      background: rgba(15,23,42,.55);
+    }
+    .crosshair:before{ width: 2px; height: 20px; border-radius: 2px; }
+    .crosshair:after{ width: 20px; height: 2px; border-radius: 2px; }
+    .crosshairDot{
+      position:absolute;
+      left:50%;
+      top:50%;
+      transform: translate(-50%,-50%);
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #0f172a;
+      box-shadow: 0 0 0 4px rgba(255,255,255,.85);
+    }
+
+    .hint{
+      position:absolute;
+      left: 12px;
+      right: auto;
+      bottom: 12px;
+      z-index: 600;
+      display:flex;
+      flex-direction:column;
+      gap: 8px;
+      max-width: min(360px, calc(100% - 24px));
+    }
+
+    .hintHandle{ display:none; }
+    .hintPill{ width: 36px; height: 4px; border-radius: 999px; background: rgba(15,23,42,.18); }
+    .hintHandleText{ font-size: 12px; color: var(--muted); font-weight: 600; }
+    .hintHandleRight{ display:flex; align-items:center; gap: 8px; }
+
+    .card{
+      background: rgba(255,255,255,.92);
+      border: 1px solid rgba(229,231,235,.9);
+      border-radius: 14px;
+      padding: 10px 12px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+      backdrop-filter: blur(8px);
+    }
+
+    .card h3{ margin: 0 0 6px 0; font-size: 13px; font-weight: 650; }
+
+    .meta{
+      display:grid;
+      grid-template-columns: 1fr;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+
+    .row{ display:flex; align-items:center; justify-content:space-between; gap: 10px; }
+    .k{ display:flex; align-items:center; gap: 8px; min-width: 140px; }
+
+    .dot{ width: 10px; height: 10px; border-radius: 999px; flex: none; }
+    .dot.sunrise{ background: var(--sunrise); }
+    .dot.sunset{ background: var(--sunset); }
+    .dot.sun{ background: var(--sun); }
+
+    .v{ font-variant-numeric: tabular-nums; color: var(--text); font-weight: 500; text-align:right; }
+
+    .toast{
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      z-index: 1000;
+      background: rgba(255,255,255,.96);
+      border: 1px solid rgba(229,231,235,.95);
+      border-radius: 14px;
+      padding: 10px 12px;
+      box-shadow: var(--shadow);
+      max-width: 360px;
+      display:none;
+    }
+    .toast.show{display:block;}
+    .toast .t{ font-size: 13px; font-weight: 600; margin: 0 0 4px 0; }
+    .toast .d{ font-size: 12px; margin: 0; color: var(--muted); line-height: 1.35; }
+
+    /* Map search (no key) */
+    .mapSearch{
+      position:absolute;
+      right: 12px;
+      top: 12px;
+      z-index: 650;
+      width: min(420px, calc(100% - 24px));
+      display:flex;
+      gap: 8px;
+      align-items:center;
+      background: rgba(255,255,255,.92);
+      border: 1px solid rgba(229,231,235,.9);
+      border-radius: 14px;
+      padding: 10px 10px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+      backdrop-filter: blur(8px);
+    }
+    .mapSearch input{
+      width: 100%;
+      border: 0;
+      outline: none;
+      background: transparent;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    /* Mobile */
+    @media (max-width: 860px){
+      main{flex-direction:column;}
+      #mapWrap{min-height: 520px;}
+      .brand{min-width: 0;}
+      .controls{justify-content:flex-start;}
+
+      .hint{
+        left: 12px;
+        right: 12px;
+        bottom: 12px;
+        max-width: none;
+        max-height: min(56vh, 560px);
+        overflow: auto;
+        padding-right: 2px;
+      }
+
+      .hintHandle{
+        display:flex;
+        align-items:center;
+        justify-content:space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: rgba(255,255,255,.92);
+        border: 1px solid rgba(229,231,235,.9);
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
+        backdrop-filter: blur(8px);
+        cursor: pointer;
+        user-select: none;
+      }
+      .hintHandle:focus-visible{ outline: none; box-shadow: var(--ring); }
+
+      .hint.collapsed .hintContent{ display:none; }
+      .hintContent{ padding-top: 8px; }
+
+      .mapSearch{ top: 10px; right: 10px; left: 10px; width: auto; }
+    }
+
+    /* Leaflet tweaks */
+    .leaflet-control-attribution{ font-family: Inter, system-ui, sans-serif; }
+  </style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="bar">
+      <div class="brand">
+        <div class="title">Солнце и окна</div>
+        <div class="subtitle">Версия без ключей: OpenStreetMap. Перемещайте карту — лучи показывают восход, закат и солнце по времени</div>
+      </div>
+
+      <div class="controls">
+        <div class="seg" role="group" aria-label="Режим выбора даты">
+          <button id="modeDate" aria-pressed="true" type="button">Дата</button>
+          <button id="modeMonth" aria-pressed="false" type="button">Месяц</button>
+        </div>
+
+        <div class="field" id="dateField">
+          <label for="dateInput">Дата</label>
+          <input id="dateInput" type="date" />
+        </div>
+
+        <div class="field" id="monthField" style="display:none;">
+          <label for="monthSelect">Месяц</label>
+          <select id="monthSelect">
+            <option value="0">Январь</option>
+            <option value="1">Февраль</option>
+            <option value="2">Март</option>
+            <option value="3">Апрель</option>
+            <option value="4">Май</option>
+            <option value="5">Июнь</option>
+            <option value="6">Июль</option>
+            <option value="7">Август</option>
+            <option value="8">Сентябрь</option>
+            <option value="9">Октябрь</option>
+            <option value="10">Ноябрь</option>
+            <option value="11">Декабрь</option>
+          </select>
+        </div>
+
+        <div class="field" id="yearField" style="display:none;">
+          <label for="yearInput">Год</label>
+          <input id="yearInput" type="number" inputmode="numeric" min="1900" max="2100" step="1" />
+        </div>
+
+        <div class="field" id="dayField" style="display:none;">
+          <label for="dayRange">День</label>
+          <input id="dayRange" type="range" min="1" max="31" step="1" />
+          <span id="dayValue" class="badge" aria-live="polite">15</span>
+        </div>
+
+        <div class="seg" role="group" aria-label="Быстрый выбор сезона">
+          <button id="btnWinter" aria-pressed="false" type="button">Зима</button>
+          <button id="btnSummer" aria-pressed="false" type="button">Лето</button>
+          <button id="btnEquinox" aria-pressed="false" type="button">Равноденствие</button>
+        </div>
+
+        <div class="field" id="timeField">
+          <label for="timeRange">Время</label>
+          <input id="timeRange" type="range" min="0" max="1439" step="5" />
+          <span id="timeValue" class="badge" aria-live="polite">12:00</span>
+        </div>
+
+        <button class="btn" id="btnNow" type="button">Сегодня</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="mapWrap" aria-label="Карта">
+      <div id="map"></div>
+
+      <div class="mapSearch">
+        <input id="searchInput" type="search" placeholder="Поиск адреса или места (без ключа)" />
+        <button class="btn" id="btnSearch" type="button">Найти</button>
+      </div>
+
+      <div class="crosshair" aria-hidden="true"><div class="crosshairDot"></div></div>
+
+      <div class="hint" id="hintPanel">
+        <div class="hintHandle" id="hintHandle" role="button" tabindex="0" aria-expanded="true" aria-label="Панель информации">
+          <div class="hintPill" aria-hidden="true"></div>
+          <div class="hintHandleText">Инфо</div>
+          <div class="hintHandleRight">
+            <span class="badge" id="hintBadge">Открыто</span>
+          </div>
+        </div>
+
+        <div class="hintContent" id="hintContent">
+          <div class="card">
+            <h3>Точка наблюдения</h3>
+            <div class="meta">
+              <div>Перемещайте карту так, чтобы перекрестие было на нужном доме. Или используйте поиск.</div>
+              <div class="row">
+                <span class="badge" id="coordBadge">55.751244, 37.618423</span>
+                <span class="badge" id="tzBadge">UTC+03:00</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Солнце</h3>
+            <div class="meta">
+              <div class="row"><span class="k"><span class="dot sunrise"></span>Восход</span><span class="v" id="sunriseText">—</span></div>
+              <div class="row"><span class="k"><span class="dot sunset"></span>Закат</span><span class="v" id="sunsetText">—</span></div>
+              <div class="row"><span class="k">Азимут восхода</span><span class="v" id="sunriseAz">—</span></div>
+              <div class="row"><span class="k">Азимут заката</span><span class="v" id="sunsetAz">—</span></div>
+              <div style="height:8px"></div>
+              <div class="row"><span class="k">Время</span><span class="v" id="timeText">—</span></div>
+              <div class="row"><span class="k"><span class="dot sun"></span>Азимут солнца</span><span class="v" id="sunAz">—</span></div>
+              <div class="row"><span class="k">Высота</span><span class="v" id="sunAlt">—</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite">
+  <p class="t" id="toastTitle">Сообщение</p>
+  <p class="d" id="toastDesc"></p>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const LS = {
+    mapState: 'sunNoKeyMapState',
+    uiState: 'sunNoKeyUiState',
+    hintCollapsed: 'sunNoKeyHintCollapsed'
+  };
+
+  const DEFAULT_CENTER = [55.751244, 37.618423];
+  const DEFAULT_ZOOM = 12;
+
+  const el = {
+    modeDate: document.getElementById('modeDate'),
+    modeMonth: document.getElementById('modeMonth'),
+    dateField: document.getElementById('dateField'),
+    dateInput: document.getElementById('dateInput'),
+    monthField: document.getElementById('monthField'),
+    monthSelect: document.getElementById('monthSelect'),
+    yearField: document.getElementById('yearField'),
+    yearInput: document.getElementById('yearInput'),
+    dayField: document.getElementById('dayField'),
+    dayRange: document.getElementById('dayRange'),
+    dayValue: document.getElementById('dayValue'),
+
+    btnWinter: document.getElementById('btnWinter'),
+    btnSummer: document.getElementById('btnSummer'),
+    btnEquinox: document.getElementById('btnEquinox'),
+
+    timeRange: document.getElementById('timeRange'),
+    timeValue: document.getElementById('timeValue'),
+
+    btnNow: document.getElementById('btnNow'),
+
+    searchInput: document.getElementById('searchInput'),
+    btnSearch: document.getElementById('btnSearch'),
+
+    coordBadge: document.getElementById('coordBadge'),
+    tzBadge: document.getElementById('tzBadge'),
+
+    sunriseText: document.getElementById('sunriseText'),
+    sunsetText: document.getElementById('sunsetText'),
+    sunriseAz: document.getElementById('sunriseAz'),
+    sunsetAz: document.getElementById('sunsetAz'),
+
+    timeText: document.getElementById('timeText'),
+    sunAz: document.getElementById('sunAz'),
+    sunAlt: document.getElementById('sunAlt'),
+
+    toast: document.getElementById('toast'),
+    toastTitle: document.getElementById('toastTitle'),
+    toastDesc: document.getElementById('toastDesc'),
+
+    hintPanel: document.getElementById('hintPanel'),
+    hintHandle: document.getElementById('hintHandle'),
+    hintBadge: document.getElementById('hintBadge')
+  };
+
+  const clamp = (n, a, b) => Math.min(Math.max(n, a), b);
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  function minutesToHHMM(total){
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    return `${pad2(h)}:${pad2(m)}`;
+  }
+
+  function fmtTime(d){
+    if (!(d instanceof Date) || isNaN(d.getTime())) return '—';
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+
+  function fmtCoord([lat, lon]){
+    return `${lat.toFixed(6)}, ${lon.toFixed(6)}`;
+  }
+
+  function showToast(title, desc){
+    el.toastTitle.textContent = title;
+    el.toastDesc.textContent = desc || '';
+    el.toast.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.toast.classList.remove('show'), 4200);
+  }
+
+  function safeJSONParse(s, fallback){
+    try { return JSON.parse(s); } catch { return fallback; }
+  }
+
+  function getUiState(){
+    const raw = localStorage.getItem(LS.uiState);
+    const st = safeJSONParse(raw, null);
+    return st && typeof st === 'object' ? st : {};
+  }
+
+  function setUiState(patch){
+    const prev = getUiState();
+    localStorage.setItem(LS.uiState, JSON.stringify({ ...prev, ...patch, savedAt: Date.now() }));
+  }
+
+  function getSavedMapState(){
+    const raw = localStorage.getItem(LS.mapState);
+    const st = safeJSONParse(raw, null);
+    if (!st || !Array.isArray(st.center) || typeof st.zoom !== 'number') return null;
+    return { center: [Number(st.center[0]), Number(st.center[1])], zoom: Number(st.zoom) };
+  }
+
+  function setSavedMapState(center, zoom){
+    localStorage.setItem(LS.mapState, JSON.stringify({ center, zoom, savedAt: Date.now() }));
+  }
+
+  function formatTZOffset(d){
+    const offMin = -d.getTimezoneOffset();
+    const sign = offMin >= 0 ? '+' : '-';
+    const abs = Math.abs(offMin);
+    const hh = Math.floor(abs/60);
+    const mm = abs%60;
+    return `${sign}${pad2(hh)}:${pad2(mm)}`;
+  }
+
+  function throttle(fn, ms){
+    let last = 0;
+    let t = null;
+    let savedArgs = null;
+    return (...args) => {
+      const now = Date.now();
+      const run = () => { last = now; t = null; fn(...(savedArgs || args)); savedArgs = null; };
+      if (!last || now - last >= ms) {
+        run();
+      } else {
+        savedArgs = args;
+        if (!t) t = setTimeout(run, ms - (now - last));
+      }
+    };
+  }
+
+  function getCompass(bearingDeg){
+    const dirs = ['С', 'ССВ', 'СВ', 'ВСВ', 'В', 'ВЮВ', 'ЮВ', 'ЮЮВ', 'Ю', 'ЮЮЗ', 'ЮЗ', 'ЗЮЗ', 'З', 'ЗСЗ', 'СЗ', 'ССЗ'];
+    const i = Math.round(((bearingDeg % 360) / 22.5)) % 16;
+    return dirs[i];
+  }
+
+  function bearingFromSunCalcAzimuth(azRad){
+    // SunCalc azimuth: 0 = South, +West, -East
+    // Compass bearing: 0 = North, clockwise
+    const deg = (azRad * 180 / Math.PI);
+    return (deg + 180 + 360) % 360;
+  }
+
+  // Leaflet pixel-based endpoint (auto scales on zoom)
+  function endpointByBearingPixels(map, bearingDeg, lenPx){
+    const centerLatLng = map.getCenter();
+    const centerPt = map.latLngToContainerPoint(centerLatLng);
+    const rad = bearingDeg * Math.PI / 180;
+    const dx = Math.sin(rad) * lenPx;
+    const dy = -Math.cos(rad) * lenPx;
+    const endPt = L.point(centerPt.x + dx, centerPt.y + dy);
+    return map.containerPointToLatLng(endPt);
+  }
+
+  function linePixelLength(map, factor){
+    const size = map.getSize();
+    const minPx = Math.min(size.x, size.y);
+    return clamp(Math.round(minPx * factor), 140, 520);
+  }
+
+  // ---------- UI: date/month ----------
+
+  function initDateControls(){
+    const now = new Date();
+    const ui = getUiState();
+
+    const defaultISO = `${now.getFullYear()}-${pad2(now.getMonth()+1)}-${pad2(now.getDate())}`;
+    el.dateInput.value = ui.mode === 'month' ? defaultISO : (ui.dateISO || defaultISO);
+
+    el.yearInput.value = ui.year ?? now.getFullYear();
+    el.monthSelect.value = String(ui.month ?? now.getMonth());
+    el.dayRange.value = String(clamp(ui.day ?? 15, 1, 31));
+    el.dayValue.textContent = el.dayRange.value;
+
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const savedMin = typeof ui.timeMin === 'number' ? ui.timeMin : nowMin;
+    const rounded = Math.round(savedMin / 5) * 5;
+    el.timeRange.value = String(clamp(rounded, 0, 1439));
+    el.timeValue.textContent = minutesToHHMM(Number(el.timeRange.value));
+
+    setMode(ui.mode === 'month' ? 'month' : 'date', true);
+  }
+
+  function setMode(mode, silent){
+    const isMonth = mode === 'month';
+    el.modeDate.setAttribute('aria-pressed', String(!isMonth));
+    el.modeMonth.setAttribute('aria-pressed', String(isMonth));
+
+    el.dateField.style.display = isMonth ? 'none' : 'flex';
+    el.monthField.style.display = isMonth ? 'flex' : 'none';
+    el.yearField.style.display = isMonth ? 'flex' : 'none';
+    el.dayField.style.display = isMonth ? 'flex' : 'none';
+
+    if (!silent) setUiState({ mode });
+    updateSun(true);
+  }
+
+  function getSelectedDate(){
+    const ui = getUiState();
+    const isMonth = ui.mode === 'month';
+
+    if (!isMonth) {
+      const iso = el.dateInput.value;
+      if (!iso) return new Date();
+      const [y,m,d] = iso.split('-').map(Number);
+      return new Date(y, m-1, d);
+    }
+
+    const year = Number(el.yearInput.value || new Date().getFullYear());
+    const month = Number(el.monthSelect.value);
+    const day = Number(el.dayRange.value);
+
+    const lastDay = new Date(year, month+1, 0).getDate();
+    const clampedDay = clamp(day, 1, lastDay);
+    if (clampedDay !== day) {
+      el.dayRange.value = String(clampedDay);
+      el.dayValue.textContent = String(clampedDay);
+    }
+
+    return new Date(year, month, clampedDay);
+  }
+
+  function getSelectedDateTime(){
+    const d = getSelectedDate();
+    const mins = Number(el.timeRange.value || 0);
+    const dt = new Date(d);
+    dt.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+    return dt;
+  }
+
+  // ---------- Mobile hint panel ----------
+
+  function setHintCollapsed(collapsed){
+    if (!el.hintPanel) return;
+    const isMobile = window.matchMedia('(max-width: 860px)').matches;
+
+    if (!isMobile) {
+      el.hintPanel.classList.remove('collapsed');
+      el.hintHandle?.setAttribute('aria-expanded', 'true');
+      if (el.hintBadge) el.hintBadge.textContent = 'Открыто';
+      return;
+    }
+
+    el.hintPanel.classList.toggle('collapsed', collapsed);
+    el.hintHandle?.setAttribute('aria-expanded', String(!collapsed));
+    if (el.hintBadge) el.hintBadge.textContent = collapsed ? 'Свернуто' : 'Открыто';
+    localStorage.setItem(LS.hintCollapsed, collapsed ? '1' : '0');
+  }
+
+  function toggleHint(){
+    const collapsed = el.hintPanel.classList.contains('collapsed');
+    setHintCollapsed(!collapsed);
+  }
+
+  if (el.hintHandle) {
+    el.hintHandle.addEventListener('click', toggleHint);
+    el.hintHandle.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleHint();
+      }
+    });
+  }
+
+  window.addEventListener('resize', throttle(() => {
+    const saved = localStorage.getItem(LS.hintCollapsed) === '1';
+    setHintCollapsed(saved);
+    updateSun(true);
+  }, 140));
+
+  // ---------- Map (Leaflet) ----------
+
+  let map = null;
+  let layers = {
+    anchor: null,
+    sunrise: null,
+    sunset: null,
+    sun: null,
+    riseEnd: null,
+    setEnd: null,
+    sunEnd: null
+  };
+
+  function initMap(){
+    if (!window.L) {
+      showToast('Ошибка', 'Leaflet не загрузился. Проверьте сеть/блокировщики.');
+      return;
+    }
+
+    const saved = getSavedMapState();
+    const center = saved?.center || DEFAULT_CENTER;
+    const zoom = saved?.zoom ?? DEFAULT_ZOOM;
+
+    map = L.map('map', {
+      zoomControl: true,
+      attributionControl: true
+    }).setView(center, zoom);
+
+    // OpenStreetMap tiles (no key)
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors'
+    }).addTo(map);
+
+    // Anchor marker (hidden-ish) to keep a reference
+    layers.anchor = L.circleMarker(center, {
+      radius: 4,
+      weight: 2,
+      opacity: 0.0,
+      fillOpacity: 0.0
+    }).addTo(map);
+
+    const persist = throttle(() => {
+      const c = map.getCenter();
+      setSavedMapState([c.lat, c.lng], map.getZoom());
+      layers.anchor.setLatLng(c);
+      updateSun(true);
+    }, 200);
+
+    map.on('moveend', persist);
+    map.on('zoomend', persist);
+
+    updateSun(true);
+    showToast('Готово', 'Переместите карту под перекрестие или используйте поиск.');
+  }
+
+  function clearLines(){
+    if (!map) return;
+    const toRemove = ['sunrise','sunset','sun','riseEnd','setEnd','sunEnd'];
+    for (const k of toRemove) {
+      if (layers[k]) { map.removeLayer(layers[k]); layers[k] = null; }
+    }
+  }
+
+  function drawLine(name, start, end, color, dashed){
+    const opts = {
+      color,
+      weight: 4,
+      opacity: dashed ? 0.45 : 0.9
+    };
+    if (dashed) opts.dashArray = '6 8';
+
+    if (!layers[name]) {
+      layers[name] = L.polyline([start, end], opts).addTo(map);
+    } else {
+      layers[name].setLatLngs([start, end]);
+      layers[name].setStyle(opts);
+    }
+  }
+
+  function drawDot(name, latlng, color, label){
+    const opts = {
+      radius: 6,
+      weight: 2,
+      color,
+      fillColor: color,
+      fillOpacity: 0.9
+    };
+    if (!layers[name]) {
+      layers[name] = L.circleMarker(latlng, opts).addTo(map);
+      if (label) layers[name].bindTooltip(label, { permanent: false, direction: 'top', offset: [0, -8] });
+    } else {
+      layers[name].setLatLng(latlng);
+      layers[name].setStyle(opts);
+    }
+  }
+
+  function updateSun(silent){
+    if (!map || !window.SunCalc) return;
+
+    const c = map.getCenter();
+    const lat = c.lat;
+    const lon = c.lng;
+
+    el.coordBadge.textContent = fmtCoord([lat, lon]);
+    el.tzBadge.textContent = `UTC${formatTZOffset(new Date())}`;
+
+    const date = getSelectedDate();
+    const dt = getSelectedDateTime();
+
+    setUiState({ timeMin: Number(el.timeRange.value) });
+    const ui = getUiState();
+    if (ui.mode !== 'month') setUiState({ dateISO: el.dateInput.value });
+    else setUiState({ year: Number(el.yearInput.value), month: Number(el.monthSelect.value), day: Number(el.dayRange.value) });
+
+    const times = SunCalc.getTimes(date, lat, lon);
+    const sunrise = times.sunrise;
+    const sunset = times.sunset;
+
+    el.timeText.textContent = minutesToHHMM(Number(el.timeRange.value));
+
+    if (!(sunrise instanceof Date) || isNaN(sunrise.getTime()) || !(sunset instanceof Date) || isNaN(sunset.getTime())) {
+      el.sunriseText.textContent = '—';
+      el.sunsetText.textContent = '—';
+      el.sunriseAz.textContent = '—';
+      el.sunsetAz.textContent = '—';
+      el.sunAz.textContent = '—';
+      el.sunAlt.textContent = '—';
+      clearLines();
+      if (!silent) showToast('Нет данных', 'Для выбранной даты не удалось вычислить восход/закат.');
+      return;
+    }
+
+    const posRise = SunCalc.getPosition(sunrise, lat, lon);
+    const posSet = SunCalc.getPosition(sunset, lat, lon);
+
+    const brRise = bearingFromSunCalcAzimuth(posRise.azimuth);
+    const brSet = bearingFromSunCalcAzimuth(posSet.azimuth);
+
+    el.sunriseText.textContent = fmtTime(sunrise);
+    el.sunsetText.textContent = fmtTime(sunset);
+    el.sunriseAz.textContent = `${Math.round(brRise)}° (${getCompass(brRise)})`;
+    el.sunsetAz.textContent = `${Math.round(brSet)}° (${getCompass(brSet)})`;
+
+    // Sun position at chosen time
+    const posNow = SunCalc.getPosition(dt, lat, lon);
+    const brNow = bearingFromSunCalcAzimuth(posNow.azimuth);
+    const altDeg = posNow.altitude * 180 / Math.PI;
+
+    el.sunAz.textContent = `${Math.round(brNow)}° (${getCompass(brNow)})`;
+    el.sunAlt.textContent = `${altDeg >= 0 ? '+' : ''}${Math.round(altDeg)}°${altDeg < 0 ? ' (ниже горизонта)' : ''}`;
+
+    const lenRise = linePixelLength(map, 0.42);
+    const lenSun = linePixelLength(map, 0.38);
+
+    const endRise = endpointByBearingPixels(map, brRise, lenRise);
+    const endSet = endpointByBearingPixels(map, brSet, lenRise);
+    const endSun = endpointByBearingPixels(map, brNow, lenSun);
+
+    drawLine('sunrise', c, endRise, '#f59e0b', false);
+    drawLine('sunset', c, endSet, '#ef4444', false);
+    drawLine('sun', c, endSun, '#0ea5e9', altDeg < 0);
+
+    drawDot('riseEnd', endRise, '#f59e0b', 'Восход');
+    drawDot('setEnd', endSet, '#ef4444', 'Закат');
+    drawDot('sunEnd', endSun, '#0ea5e9', 'Солнце');
+  }
+
+  // ---------- Search (Nominatim, no key) ----------
+
+  async function geocodeNominatim(q){
+    const url = new URL('https://nominatim.openstreetmap.org/search');
+    url.searchParams.set('format', 'json');
+    url.searchParams.set('q', q);
+    url.searchParams.set('limit', '1');
+    url.searchParams.set('addressdetails', '0');
+
+    const res = await fetch(url.toString(), {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json'
+      }
+    });
+
+    if (!res.ok) throw new Error('Поиск временно недоступен.');
+    const data = await res.json();
+    if (!Array.isArray(data) || data.length === 0) return null;
+
+    return {
+      lat: Number(data[0].lat),
+      lon: Number(data[0].lon),
+      display: data[0].display_name
+    };
+  }
+
+  const doSearch = async () => {
+    const q = (el.searchInput.value || '').trim();
+    if (!q) return;
+    if (!map) return;
+
+    try {
+      el.btnSearch.disabled = true;
+      const r = await geocodeNominatim(q);
+      if (!r) {
+        showToast('Не найдено', 'Попробуйте уточнить запрос.');
+        return;
+      }
+      map.setView([r.lat, r.lon], Math.max(map.getZoom(), 16), { animate: true });
+      showToast('Найдено', r.display);
+    } catch (e){
+      showToast('Ошибка поиска', e.message || String(e));
+    } finally {
+      el.btnSearch.disabled = false;
+    }
+  };
+
+  el.btnSearch.addEventListener('click', doSearch);
+  el.searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      doSearch();
+    }
+  });
+
+  // ---------- UI events ----------
+
+  el.modeDate.addEventListener('click', () => setMode('date'));
+  el.modeMonth.addEventListener('click', () => setMode('month'));
+
+  el.dateInput.addEventListener('change', () => {
+    setUiState({ mode: 'date', dateISO: el.dateInput.value });
+    setMode('date');
+  });
+
+  el.monthSelect.addEventListener('change', () => { setUiState({ mode: 'month', month: Number(el.monthSelect.value) }); updateSun(true); });
+  el.yearInput.addEventListener('change', () => { setUiState({ mode: 'month', year: Number(el.yearInput.value) }); updateSun(true); });
+
+  el.dayRange.addEventListener('input', () => { el.dayValue.textContent = el.dayRange.value; });
+  el.dayRange.addEventListener('change', () => {
+    el.dayValue.textContent = el.dayRange.value;
+    setUiState({ mode: 'month', day: Number(el.dayRange.value) });
+    updateSun(true);
+  });
+
+  const updateTimeBadge = () => {
+    el.timeValue.textContent = minutesToHHMM(Number(el.timeRange.value));
+  };
+
+  const throttledTimeUpdate = throttle(() => updateSun(true), 60);
+
+  el.timeRange.addEventListener('input', () => {
+    updateTimeBadge();
+    throttledTimeUpdate();
+  });
+
+  el.timeRange.addEventListener('change', () => {
+    updateTimeBadge();
+    setUiState({ timeMin: Number(el.timeRange.value) });
+    updateSun(true);
+  });
+
+  el.btnNow.addEventListener('click', () => {
+    const now = new Date();
+    const iso = `${now.getFullYear()}-${pad2(now.getMonth()+1)}-${pad2(now.getDate())}`;
+    el.dateInput.value = iso;
+
+    const mins = now.getHours() * 60 + now.getMinutes();
+    const rounded = Math.round(mins / 5) * 5;
+    el.timeRange.value = String(clamp(rounded, 0, 1439));
+    updateTimeBadge();
+
+    setUiState({ mode: 'date', dateISO: iso, timeMin: Number(el.timeRange.value) });
+    setMode('date');
+    showToast('Сегодня', 'Показаны направления восхода/заката и положение солнца по времени.');
+  });
+
+  function setPresetPressed(which){
+    const m = { winter: el.btnWinter, summer: el.btnSummer, equinox: el.btnEquinox };
+    Object.entries(m).forEach(([k, btn]) => btn.setAttribute('aria-pressed', String(k === which)));
+  }
+
+  function setPresetDate(kind){
+    const ui = getUiState();
+
+    let year;
+    if (ui.mode === 'month') year = Number(el.yearInput.value || new Date().getFullYear());
+    else year = el.dateInput.value ? Number(el.dateInput.value.split('-')[0]) : new Date().getFullYear();
+
+    let d;
+    if (kind === 'winter') d = new Date(year, 11, 21);
+    else if (kind === 'summer') d = new Date(year, 5, 21);
+    else {
+      const baseMonth = (ui.mode === 'month')
+        ? Number(el.monthSelect.value)
+        : (el.dateInput.value ? (Number(el.dateInput.value.split('-')[1]) - 1) : new Date().getMonth());
+      d = (baseMonth >= 6) ? new Date(year, 8, 22) : new Date(year, 2, 20);
+    }
+
+    const iso = `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
+    el.dateInput.value = iso;
+    setUiState({ mode: 'date', dateISO: iso });
+    setMode('date');
+  }
+
+  el.btnWinter.addEventListener('click', () => {
+    setPresetPressed('winter');
+    setPresetDate('winter');
+    showToast('Зима', 'Переход к дате около зимнего солнцестояния.');
+  });
+
+  el.btnSummer.addEventListener('click', () => {
+    setPresetPressed('summer');
+    setPresetDate('summer');
+    showToast('Лето', 'Переход к дате около летнего солнцестояния.');
+  });
+
+  el.btnEquinox.addEventListener('click', () => {
+    setPresetPressed('equinox');
+    setPresetDate('equinox');
+    showToast('Равноденствие', 'Переход к дате около равноденствия.');
+  });
+
+  // ---------- Boot ----------
+
+  initDateControls();
+
+  // На мобильных по умолчанию свернем панель
+  const savedCollapsed = localStorage.getItem(LS.hintCollapsed);
+  setHintCollapsed(savedCollapsed === null ? true : savedCollapsed === '1');
+
+  const boot = async () => {
+    // дождаться Leaflet/SunCalc (оба defer)
+    const t0 = Date.now();
+    while ((!window.L || !window.SunCalc) && (Date.now() - t0 < 10000)) {
+      await new Promise(r => setTimeout(r, 80));
+    }
+
+    initMap();
+
+    // Первичное заполнение
+    updateSun(true);
+
+    // Подсказка про OSM
+    setTimeout(() => {
+      showToast('Подсказка', 'Карта работает без ключей: OpenStreetMap + Nominatim (поиск).');
+    }, 600);
+  };
+
+  boot();
+})();
+</script>
+</body>
+</html>
